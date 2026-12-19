@@ -75,7 +75,7 @@ body.view-loc #status::before{content:"Kota Kinabalu feeds:";color:var(--mu);mar
 <div class="card hero" id="hero"><div><div class="sub" id="stamp">loading…</div><div class="big"><span id="temp" class="num" aria-hidden="true">--</span><span id="tempsr" class="sr"></span><small>°C</small></div><div class="cond" id="cond"></div><div class="sub" id="phase"></div><div class="sub" id="modelnow"></div></div><div class="grid" id="tiles"></div></div>
 <div class="card" id="keycard"><h2>At a glance<span class="asof" id="keyasof"></span></h2><div class="grid" id="key"></div></div>
 <div class="card loc-only" id="locan"><h2>Sandy's analysis for <span id="locanname">your place</span><span class="asof" id="locanasof"></span></h2><div id="locanout"></div></div>
-<div class="card" id="loc"><h2>Your location<span class="asof" id="locasof"></span></h2><div class="note" id="locintro" style="margin:0 0 10px">Press the button and allow location once: the whole page then follows where you are. Within 15 km of Kota Kinabalu airport it shows the Kota Kinabalu dashboard; anywhere else (Singapore, Shanghai, Tokyo…) the top of the page, the At a glance tiles and the sky switch to your place, with a bar at the top to switch back. For each place Sandy picks the ten most reputable and reliable sources for it: the national forecast where an open feed exists (MetMalaysia, NEA, JMA), the nearest airport report, the ECMWF ensemble and the best-ranked models for the region. Nothing from Kota Kinabalu is used for another place.<details><summary>What is sent where</summary>Your coordinates, accuracy, acquisition time and location method are saved in this browser until you press Forget. Coordinates rounded to four decimal places go to Open-Meteo (forecast) and BigDataCloud (which country, state and district you are in). MetMalaysia receives forecast-location ids; the airport relay receives your position rounded to 0.1° (it uses only a 0.5° cell of it). NEA (Singapore) and JMA (Japan) receive no coordinates: the page downloads their forecasts and picks the nearest station or prefecture itself. Open-Meteo also receives them for the multi-model and ensemble requests, and the coordinates of the airport the page picked for the previous-day check. The page does not send your device position to GitHub. If the browser has already allowed location for this site, the page re-reads your position quietly when you come back to it. This card refreshes separately in each visible tab.</details></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><button id="locbtn">Use my location</button><button id="locforget" hidden>Forget my location</button></div><div id="locout"></div></div>
+<div class="card" id="loc"><h2>Your location<span class="asof" id="locasof"></span></h2><div class="note" id="locintro" style="margin:0 0 10px">Press the button and allow location once: the whole page then follows where you are. Within 15 km of Kota Kinabalu airport it shows the Kota Kinabalu dashboard; anywhere else (Singapore, Shanghai, Tokyo…) the top of the page, the At a glance tiles and the sky switch to your place, with a bar at the top to switch back. For each place Sandy picks the ten most reputable and reliable sources for it: the national forecast where an open feed exists (MetMalaysia, NEA, JMA), the nearest airport report, the ECMWF ensemble and the best-ranked models for the region. Nothing from Kota Kinabalu is used for another place.<details><summary>What is sent where</summary>Your coordinates, accuracy, acquisition time and location method are saved in this browser until you press Forget. Coordinates rounded to four decimal places go to Open-Meteo (forecast) and BigDataCloud (which country, state and district you are in). MetMalaysia receives forecast-location ids; the airport feeds (Iowa Environmental Mesonet and MET Norway) receive no coordinates, only your country or a station code. NEA (Singapore) and JMA (Japan) receive no coordinates: the page downloads their forecasts and picks the nearest station or prefecture itself. Open-Meteo also receives them for the multi-model and ensemble requests, and the coordinates of the airport the page picked for the previous-day check. The page does not send your device position to GitHub. If the browser has already allowed location for this site, the page re-reads your position quietly when you come back to it. This card refreshes separately in each visible tab.</details></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><button id="locbtn">Use my location</button><button id="locforget" hidden>Forget my location</button></div><div id="locout"></div></div>
 <div class="card loc-only" id="locsrc"><h2>The ten sources · picked for <span id="locsrcname">your place</span><span class="asof" id="locsrcasof"></span></h2><div id="locsrcout"></div></div>
 <div class="card"><h2>Next three parts of the day<span class="asof" id="partsasof"></span></h2><div class="days" id="parts"></div><div class="note" id="partsnote"></div></div>
 <div class="card"><h2>7-day forecast<span class="asof" id="daysasof"></span></h2><div class="days" id="days"></div><div class="note">Morning / afternoon / night icons and temperatures: MetMalaysia's town record for each date, else its district record (tagged), else the model (tagged); district wording on hover when both exist. Bar and odds: ECMWF ensemble, chance of 10 mm+ at the airport grid point. Use the timeline below to run the week in the sky.</div></div>
@@ -131,7 +131,66 @@ function setNum(el,target,d,srEl){ // tween a displayed number to its new value;
 function settleNums(){document.querySelectorAll('.num').forEach(el=>{el._tok=(el._tok||0)+1;if(el._target!=null)el.textContent=el._target;el.classList.remove('up','down')})}
 // =============================== constants
 const LAT=5.937, LON=116.051;
-const RELAY='https://sandy-metar-relay.trimajasa.workers.dev';
+// =============================== airport reports, read straight from open feeds (the Cloudflare relay was removed in November 2026)
+const IEM='https://mesonet.agron.iastate.edu', NOAV='https://api.met.no/weatherapi/tafmetar/1.0';
+const avT=v=>v&&/^M?\d\d$/.test(v)?(v[0]==='M'?-Number(v.slice(1)):Number(v)):null;
+const WX_RE=/^(\+|-|VC)?(MI|PR|BC|DR|BL|SH|TS|FZ)?(DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PY|PO|SQ|FC|SS|DS)*$/;
+const COVER_RANK=['SKC','CLR','NSC','NCD','CAVOK','FEW','SCT','BKN','OVC'];
+function avGroups(words){const o={wdir:null,wspd:null,wx:[],clouds:[]};let m; // wind, weather and cloud from a run of METAR or TAF words
+  for(const w of words){
+    if((m=/^(\d{3}|VRB)P?(\d{2,3})(?:GP?\d{2,3})?(KT|MPS)$/.exec(w))){o.wdir=m[1]==='VRB'?null:Number(m[1]);o.wspd=m[3]==='MPS'?Math.round(Number(m[2])*1.944):Number(m[2])}
+    else if((m=/^(?:(FEW|SCT|BKN|OVC)\d{3}|VV(?:\d{3}|\/\/\/))(CB|TCU|\/\/\/)?$/.exec(w)))o.clouds.push({cover:m[1]||'OVC',type:m[2]&&m[2]!=='///'?m[2]:null});
+    else if(/^(SKC|CLR|NSC|NCD|CAVOK)$/.test(w))o.clouds.push({cover:w==='NCD'?'CLR':w,type:null});
+    else if(WX_RE.test(w)&&w.replace(/^(\+|-|VC)/,'').length>=2)o.wx.push(w)}
+  return o}
+function decodeMetar(id,when,raw){const all=String(raw||'').trim().replace(/=$/,'').split(/\s+/);const w=all.filter(x=>!/^(METAR|SPECI|COR)$/.test(x));
+  const cut=w.findIndex(x=>/^(RMK|NOSIG|BECMG|TEMPO)$/.test(x)),rest=(cut<0?w:w.slice(0,cut)).slice(2); // what follows a trend or remark mark is not the observation
+  const g=avGroups(rest),tt=rest.map(x=>/^(M?\d\d)\/(M?\d\d|\/\/)?$/.exec(x)).find(Boolean);
+  const cover=g.clouds.map(c=>c.cover).sort((a,b)=>COVER_RANK.indexOf(b)-COVER_RANK.indexOf(a))[0]||null;
+  return{icaoId:id,obsTime:when/1000,temp:tt?avT(tt[1]):null,dewp:tt?avT(tt[2]):null,wdir:g.wdir,wspd:g.wspd,cover,wxString:g.wx.join(' '),rawOb:all.join(' ')}}
+function decodeTaf(line){const w=String(line).trim().split(/\s+/).filter(x=>!/^(TAF|AMD|COR)$/.test(x));
+  const iss=/^(\d\d)(\d\d)(\d\d)Z$/.exec(w[1]||''),span=/^(\d\d)(\d\d)\/(\d\d)(\d\d)$/.exec(w[2]||'');if(!iss||!span)return null;
+  // the report carries only the day of the month: take the month that lands nearest the reference time
+  const at=(d,h,mi,ref)=>[-1,0,1].map(k=>Date.UTC(new Date(ref).getUTCFullYear(),new Date(ref).getUTCMonth()+k,d,h,mi)).sort((a,b)=>Math.abs(a-ref)-Math.abs(b-ref))[0];
+  const issued=at(+iss[1],+iss[2],+iss[3],Date.now()),from=at(+span[1],+span[2],0,issued),to=at(+span[3],+span[4],0,issued);
+  const groups=[{change:null,prob:null,from,to:null,words:[]}];let g=groups[0],m;
+  for(let i=3;i<w.length;i++){const x=w[i],range=v=>/^(\d\d)(\d\d)\/(\d\d)(\d\d)$/.exec(v||'');
+    if((m=/^FM(\d\d)(\d\d)(\d\d)$/.exec(x))){g={change:'FM',prob:null,from:at(+m[1],+m[2],+m[3],issued),to:null,words:[]};groups.push(g);continue}
+    if(/^(BECMG|TEMPO|INTER|PROB\d\d)$/.test(x)){let change=x==='INTER'?'TEMPO':x,prob=null,j=i+1;if(x.startsWith('PROB')){prob=Number(x.slice(4));change='PROB';if(w[j]==='TEMPO'){change='TEMPO';j++}}
+      const r=range(w[j]);if(r){const done=at(+r[3],+r[4],0,issued);g={change,prob,from:at(+r[1],+r[2],0,issued),to:change==='BECMG'?null:done,done,words:[]};groups.push(g);i=j;continue}}
+    g.words.push(x)}
+  let prev={wx:'',wdir:null,wspd:null,clouds:[]};
+  const fcsts=groups.map((p,i)=>{const v=avGroups(p.words),own={wx:v.wx.join(' '),wdir:v.wdir,wspd:v.wspd,clouds:v.clouds},said=v.wx.length>0||p.words.some(x=>x==='NSW'||x==='CAVOK');
+    // BECMG keeps whatever it does not mention; FM and the opening forecast replace everything
+    const c=p.change==='BECMG'?{wx:said?own.wx:prev.wx,wdir:own.wspd!=null?own.wdir:prev.wdir,wspd:own.wspd!=null?own.wspd:prev.wspd,clouds:own.clouds.length?own.clouds:prev.clouds}:own;
+    if(p.change===null||p.change==='FM'||p.change==='BECMG')prev=c;
+    let end=p.to;if(end==null){const n=groups.slice(i+1).find(q=>q.change==='FM'||q.change==='BECMG');end=n?(n.change==='BECMG'?n.done:n.from):to} // the old conditions can last until a gradual change has finished
+    return{timeFrom:p.from/1000,timeTo:end/1000,fcstChange:p.change,probability:p.prob,wxString:c.wx,wdir:c.wdir,wspd:c.wspd,visib:null,clouds:c.clouds}});
+  return{icaoId:w[0],rawTAF:String(line).trim(),issueTime:issued/1000,validTimeFrom:from/1000,validTimeTo:to/1000,fcsts}}
+const iemId=id=>/^K[A-Z0-9]{3}$/.test(id)?id.slice(1):id; // the Mesonet names US stations without the K
+async function metarHistory(id,hours,ctl){const iso=t=>encodeURIComponent(new Date(t).toISOString().slice(0,19)+'Z'),now=Date.now();
+  const txt=await fetchBody(IEM+'/cgi-bin/request/asos.py?station='+encodeURIComponent(iemId(id))+'&data=metar&tz=Etc%2FUTC&format=onlycomma&latlon=no&report_type=3&report_type=4&sts='+iso(now-hours*3600e3)+'&ets='+iso(now+3600e3),15000,'text',ctl);
+  return String(txt).split('\n').map(l=>{const m=/^[A-Z0-9]{3,4},(\d{4}-\d\d-\d\d) (\d\d:\d\d),(.+)$/.exec(l.trim());return m?decodeMetar(id,Date.parse(m[1]+'T'+m[2]+':00Z'),m[3]):null}).filter(Boolean)}
+async function latestTaf(id,ctl){const txt=await fetchBody(NOAV+'/taf.txt?icao='+encodeURIComponent(id),15000,'text',ctl);
+  const recs=String(txt).split('=').map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean); // each report ends with "=", oldest first
+  for(let i=recs.length-1;i>=0;i--){if(/\b(CNL|NIL)\b/.test(recs[i]))return null; // the newest report cancels: do not fall back to an older one
+    const t=decodeTaf(recs[i]);if(t)return t}return null}
+function iemNetworks(geo){const cc=String((geo&&geo.countryCode)||'').toUpperCase(),sub=String((geo&&geo.principalSubdivisionCode)||'').split('-')[1]||'';
+  if(!/^[A-Z]{2}$/.test(cc))return[];if(cc==='US')return sub?[sub+'_ASOS']:[];if(cc==='CA')return sub?['CA_'+sub+'_ASOS']:[];
+  return[cc,...({SG:['MY'],MY:['SG','BN'],BN:['MY'],HK:['CN','MO'],MO:['HK','CN']}[cc]||[])].map(c=>c+'__ASOS')}
+async function nearMetars(geoP,lat,lon,ctl){const nets=iemNetworks(await geoP);if(!nets.length)throw new Error('no airport list for this country');
+  const got=await Promise.allSettled(nets.map(n=>fetchJSON(IEM+'/api/1/currents.json?network='+n,15000,ctl))),ok=got.filter(g=>g.status==='fulfilled');
+  if(!ok.length)throw got[0].reason;const out=[];
+  ok.forEach(g=>((g.value&&g.value.data)||[]).forEach(r=>{const when=Date.parse(r.utc_valid);
+    if(!r.raw||!fin(r.lat)||!fin(r.lon)||!fin(when)||Date.now()-when>2.5*3600e3||km(lat,lon,r.lat,r.lon)>150)return;
+    const first=String(r.raw).split(/\s+/).find(x=>/^[A-Z][A-Z0-9]{3}$/.test(x)&&x!=='COR');
+    out.push(Object.assign(decodeMetar(first||r.station,when,r.raw),{name:r.name,lat:r.lat,lon:r.lon}))}));
+  return out}
+async function nearTafs(nearP,lat,lon,ctl){const by=new Map();(await nearP).forEach(m=>by.set(m.icaoId,m));
+  const near=[...by.values()].sort((a,b)=>km(lat,lon,a.lat,a.lon)-km(lat,lon,b.lat,b.lon)).slice(0,4);
+  const got=await Promise.allSettled(near.map(m=>latestTaf(m.icaoId,ctl).then(t=>t&&Object.assign(t,{lat:m.lat,lon:m.lon}))));
+  const list=got.filter(g=>g.status==='fulfilled'&&g.value).map(g=>g.value),bad=got.find(g=>g.status==='rejected');
+  if(!list.length&&bad)throw bad.reason;return list}
 const OM_CURRENT=`https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,is_day&timezone=Asia%2FKuching`;
 const MM_FC='https://api.data.gov.my/weather/forecast/?contains=Kota%20Kinabalu@location__location_name&limit=50';
 const MM_WARN='https://api.data.gov.my/weather/warning/?limit=100';
@@ -180,7 +239,7 @@ function parseTaf(raw){const t=(raw||[])[0];if(!t||!fin(t.validTimeFrom)||!fin(t
   const issued=fin(t.issueTime)?isoMYT(new Date(t.issueTime>1e11?t.issueTime:t.issueTime*1000)):t.issueTime;return{raw:t.rawTAF,issued,valid_from:isoMYT(new Date(t.validTimeFrom*1000)),valid_to:isoMYT(new Date(t.validTimeTo*1000)),periods:per}}
 // =============================== state: archive A (hourly job), live sources L, the rendered merge D with provenance sel
 let A=null,C=null,D=null,tsPer=[],ob=null,lastDay=null,archSeq=0,archInflight=false,archDue=0,archCheckedAt=0,lastFail=null,lastCallFail=null,archErr=null,archCtl=null,archLead=false;
-const SRC={current:{name:'Model now',every:60e3,max:3*60e3,fast:true},metar:{name:'Airport',every:60e3,max:3*60e3,fast:true},warn:{name:'Warnings',every:60e3,max:3*60e3,fast:true},taf:{name:'TAF',every:10*60e3,max:15*60e3},metmy:{name:'MetMalaysia',every:10*60e3,max:15*60e3},radar:{name:'Radar',every:5*60e3,max:12*60e3}};
+const SRC={current:{name:'Model now',every:60e3,max:3*60e3,fast:true},metar:{name:'Airport',every:2*60e3,max:6*60e3,fast:true},warn:{name:'Warnings',every:60e3,max:3*60e3,fast:true},taf:{name:'TAF',every:10*60e3,max:15*60e3},metmy:{name:'MetMalaysia',every:10*60e3,max:15*60e3},radar:{name:'Radar',every:5*60e3,max:12*60e3}};
 const L={};Object.keys(SRC).forEach(k=>L[k]={value:null,okAt:0,resAt:0,failAt:0,tryAt:0,err:null,inflight:false,seq:0,due:0,fails:0,fp:null,ctl:null,dataAt:null,olderAt:0});   // okAt = version of the data shown; resAt = version of the latest completed result (success or failure); tryAt = start of the pending attempt
 let frames=[];const sel={};
 const stateOf=k=>{const s=L[k];if(s.inflight&&!s.okAt)return'checking';if(!s.okAt)return s.err?'failed':'waiting';if(s.err)return'failed';if(Date.now()-s.okAt>SRC[k].max)return'stale';return'live'};
@@ -220,7 +279,7 @@ async function fetchBody(url,ms,kind,parent){ // the deadline covers headers AND
   const own=new AbortController();let why='timeout';const onParent=()=>{why=parent&&parent.superseded?'superseded':'cancelled';own.abort()};
   if(parent){if(parent.signal.aborted)onParent();else parent.signal.addEventListener('abort',onParent)}
   const t=setTimeout(()=>own.abort(),ms||15000);
-  try{const r=await fetch(url,{cache:'no-store',signal:own.signal});if(!r.ok){const e=new Error('HTTP '+r.status);e.status=r.status;e.retryAfter=retryAfterMs(r.headers.get('Retry-After'));throw e}return kind==='buf'?await r.arrayBuffer():await r.json()}
+  try{const r=await fetch(url,{cache:'no-store',signal:own.signal});if(!r.ok){const e=new Error('HTTP '+r.status);e.status=r.status;e.retryAfter=retryAfterMs(r.headers.get('Retry-After'));throw e}return kind==='buf'?await r.arrayBuffer():kind==='text'?await r.text():await r.json()}
   catch(e){if(e.name==='AbortError')throw new Error(why);throw e}finally{clearTimeout(t);if(parent)parent.signal.removeEventListener('abort',onParent)}}
 const fetchJSON=(url,ms,ctl)=>fetchBody(url,ms,'json',ctl);
 const withTimeout=(p,ms,what)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error(what||'timeout')),ms))]);
@@ -270,9 +329,9 @@ if(CH)CH.onmessage=ev=>{const m=ev.data;if(!m||m.tab===TAB)return;
   else if(m.type==='archfail'){if(archState(m.st)){updateStale();renderStatus()}}};
 const READERS={
   current:async(ctl)=>{const j=await fetchJSON(OM_CURRENT,15000,ctl);const c=j&&j.current;if(!c||!fin(c.temperature_2m)||typeof c.time!=='string'||isNaN(P(c.time)))throw new Error('invalid payload');return c},
-  metar:async(ctl)=>{const o=parseMetar(await fetchJSON(RELAY+'/metar?hours=36',15000,ctl));if(!o.length)throw new Error('empty');return o},
+  metar:async(ctl)=>{const o=parseMetar(await metarHistory('WBKK',36,ctl));if(!o.length)throw new Error('empty');return o},
   warn:async(ctl)=>{const j=await fetchJSON(MM_WARN,15000,ctl);if(!Array.isArray(j))throw new Error('unexpected shape');return{warnings:parseWarnings(j),count:j.length}},
-  taf:async(ctl)=>{const t=parseTaf(await fetchJSON(RELAY+'/taf',15000,ctl));if(!t||isNaN(P(t.valid_to))||isNaN(P(t.valid_from))||isNaN(P(t.issued)))throw new Error('empty or invalid times');return t},
+  taf:async(ctl)=>{const t=parseTaf([await latestTaf('WBKK',ctl)]);if(!t||isNaN(P(t.valid_to))||isNaN(P(t.valid_from))||isNaN(P(t.issued)))throw new Error('empty or invalid times');return t},
   metmy:async(ctl)=>{const j=await fetchJSON(MM_FC,15000,ctl);if(!Array.isArray(j)||!j.length)throw new Error('empty');return parseMetmy(j)},
   radar:async(ctl)=>{const buf=await fetchBody(RADAR+'?t='+Math.floor(Date.now()/300e3),20000,'buf',ctl);if(buf.byteLength<1000)throw new Error('empty image');
     const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',buf))].map(b=>b.toString(16).padStart(2,'0')).join('');
@@ -542,8 +601,8 @@ function renderSources(){section('#src',['#src'],()=>{const st=A.status||{};cons
   const S=[
   ['Official','MetMalaysia 7-day forecast (town Tn196, district Ds554)','Malaysian Meteorological Department','National weather service; forecasts each town in local terms','api.data.gov.my, read by this page every 10 min','https://www.met.gov.my/en/forecast/weather/town/Tn196/','metmy','metmalaysia_forecast'],
   ['Official','MetMalaysia warnings','Malaysian Meteorological Department','The official source for rain, wind, sea and cyclone warnings; bulletins split into dated subsections; a warning counts as covering KK when it names the city or Sabah\'s West Coast without excluding it','api.data.gov.my, read by this page every 60 s','https://www.met.gov.my/en/forecast/warning','warn','metmalaysia_warnings'],
-  ['Live','KK airport observations (METAR WBKK)','MetMalaysia aeronautical office at KKIA; distributed by NOAA','Real measurements about 5 km from the city centre every 30 minutes; the hero and the 36-hour chart','NOAA Aviation Weather Center via Sandy\'s relay (sandy-metar-relay, Cloudflare, 60 s cache), read every 60 s','https://aviationweather.gov/data/metar/?id=WBKK','metar','wbkk_metar'],
-  ['Official','KK airport forecast (TAF WBKK)','MetMalaysia aeronautical forecasters (AMO Kota Kinabalu); distributed by NOAA','Forecaster-written thunderstorm periods for the next 24 h; the storm clock','NOAA via Sandy\'s relay, read every 10 min','https://aviationweather.gov/data/taf/?id=WBKK','taf','wbkk_taf'],
+  ['Live','KK airport observations (METAR WBKK)','MetMalaysia aeronautical office at KKIA; distributed by NOAA','Real measurements about 5 km from the city centre every 30 minutes; the hero and the 36-hour chart','Station reports from the Iowa Environmental Mesonet, read every 2 min','https://aviationweather.gov/data/metar/?id=WBKK','metar','wbkk_metar'],
+  ['Official','KK airport forecast (TAF WBKK)','MetMalaysia aeronautical forecasters (AMO Kota Kinabalu); distributed by NOAA','Forecaster-written thunderstorm periods for the next 24 h; the storm clock','MET Norway, read every 10 min','https://aviationweather.gov/data/taf/?id=WBKK','taf','wbkk_taf'],
   ['Model','Open-Meteo "now" (blend)','Open-Meteo (Switzerland)','Model estimate of current temperature, feels-like, cloud, wind, pressure and recent precipitation (its own interval); also drives the sky scene when no fresh airport reading','open-meteo.com, read by this page every 60 s','https://open-meteo.com','current',null],
   ['Model','ECMWF ensemble (IFS ENS, 0.25° product)','European Centre for Medium-Range Weather Forecasts','Turns the forecast into odds across its members','open-meteo.com ensemble API (hourly job)','https://www.ecmwf.int',null,'ecmwf_ensemble'],
   ['Model','ECMWF IFS (0.25° product; coarser than the native 9 km run)','ECMWF (Europe)','Global model; core','open-meteo.com forecast API (hourly job)','https://open-meteo.com/en/docs/ecmwf-api',null,'models_deterministic'],
@@ -701,11 +760,12 @@ $('#locforget').onclick=forgetLocation;
 async function refreshLoc(){const pos=LOC;if(!pos)return;const my=++locSeq,g=locGen;if(locCtl){locCtl.superseded=true;try{locCtl.abort()}catch(e){}}const ctl=new AbortController();locCtl=ctl;$('#locasof').textContent='checking…';locErr=null;
   const {lat,lon}=pos,la4=lat.toFixed(4),lo4=lon.toFixed(4),res={};const grab=async(k,fn)=>{const t0=Date.now();try{res[k]={v:await fn(),at:Date.now()}}catch(e){res[k]={err:e.message||'failed',at:t0}}};
   try{
-    const cand=modelCandidates(lat,lon),la1=lat.toFixed(1),lo1=lon.toFixed(1),away=km(lat,lon,LAT,LON)>HOME_KM;   // near Kota Kinabalu the Kota Kinabalu dashboard shows, so the multi-model requests are skipped   // the airport relay gets the position rounded to 0.1 degree
+    const cand=modelCandidates(lat,lon),la1=lat.toFixed(1),lo1=lon.toFixed(1),away=km(lat,lon,LAT,LON)>HOME_KM;   // near Kota Kinabalu the Kota Kinabalu dashboard shows, so the multi-model requests are skipped   // airport feeds get no coordinates
+    const geoP=fetchJSON(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${la4}&longitude=${lo4}&localityLanguage=en`,15000,ctl),nearP=nearMetars(geoP,lat,lon,ctl);
     await Promise.all([grab('places',()=>loadPlaces(ctl)),
-      grab('geo',()=>fetchJSON(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${la4}&longitude=${lo4}&localityLanguage=en`,15000,ctl)),
+      grab('geo',()=>geoP),
       grab('model',()=>fetchJSON(`https://api.open-meteo.com/v1/forecast?latitude=${la4}&longitude=${lo4}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,sunrise,sunset,uv_index_max&forecast_days=7&timezone=auto`,20000,ctl)),
-      grab('near',()=>fetchJSON(RELAY+'/metar?near='+la1+','+lo1+'&hours=3',15000,ctl)),grab('tafn',()=>fetchJSON(RELAY+'/taf?near='+la1+','+lo1,15000,ctl)),
+      grab('near',()=>nearP),grab('tafn',()=>nearTafs(nearP,lat,lon,ctl)),
       away?grab('mm',()=>fetchJSON(mmUrl(la4,lo4,cand.ids),25000,ctl)):null,away?grab('ens',()=>fetchJSON(ensUrl(la4,lo4),25000,ctl)):null]);
     if(my!==locSeq||g!==locGen)return;
     // coverage: inside Malaysia (with state / division / district from the reverse geocoder), outside, or unknown (lookup failed)
@@ -717,11 +777,11 @@ async function refreshLoc(){const pos=LOC;if(!pos)return;const my=++locSeq,g=loc
     if(cov==='inside'&&res.places.v){const inState=p=>sameState(p.state,area.state);
       const byName=area.district?PLACEDB.places.find(p=>p.kind==='district'&&fin(p.lat)&&inState(p)&&p.name.toLowerCase()===area.district.toLowerCase()):null;
       dist=byName?{p:byName,d:km(lat,lon,byName.lat,byName.lon),how:'your district by name'}:nearest('district',lat,lon,inState,60);town=nearest('town',lat,lon,inState,60)}
-    let ap=null;try{ap=res.near&&res.near.v?pickStation(res.near.v,res.tafn&&res.tafn.v,lat,lon,150):null}catch(e){res.near={err:e.message||'failed',at:res.near.at}}   // the nearest reporting airport anywhere, from the relay's station search
+    let ap=null;try{ap=res.near&&res.near.v?pickStation(res.near.v,res.tafn&&res.tafn.v,lat,lon,150):null}catch(e){res.near={err:e.message||'failed',at:res.near.at}}   // the nearest reporting airport anywhere, from the country's station list
     if(ap){res.metar={v:ap.rows,at:res.near.at};if(ap.taf)res.taf={v:ap.taf.v,at:res.tafn.at}}
     const mm=id=>async()=>{const j=await fetchJSON('https://api.data.gov.my/weather/forecast/?contains='+encodeURIComponent(id)+'@location__location_id&limit=20',15000,ctl);if(!Array.isArray(j)||!j.length)throw new Error('empty');return j.sort((a,b)=>a.date<b.date?-1:1)};
     await Promise.all([town?grab('town',mm(town.p.id)):null,dist?grab('dist',mm(dist.p.id)):null,sg?grab('nea',()=>neaFetch(lat,lon,ctl)):null,area.country==='JP'?grab('jma',()=>jmaFetch(geo,ctl)):null,
-      ap&&away?grab('m36',async()=>parseMetar(await fetchJSON(RELAY+'/metar?ids='+ap.a[0]+'&hours=36',15000,ctl))):null,   // the chosen station's longer record, for the 24-hour check
+      ap&&away?grab('m36',async()=>parseMetar(await metarHistory(ap.a[0],36,ctl))):null,   // the chosen station's longer record, for the 24-hour check
       ap&&away?grab('prev',()=>fetchJSON(prevUrl(ap.a[2].toFixed(3),ap.a[3].toFixed(3),cand.ids),25000,ctl)):null]);   // previous-day forecasts at the airport itself, so the check compares like with like
     if(ap&&res.m36&&res.m36.v&&res.m36.v.length>=ap.rows.length){ap.rows=res.m36.v;res.metar={v:ap.rows,at:res.m36.at}}
     if(my!==locSeq||g!==locGen)return;
@@ -749,7 +809,7 @@ function renderLoc(){const R=LOCRES;if(!R)return;const {pos,res,area,cov,town,di
   if(m&&m.hourly&&Array.isArray(m.hourly.time)){const T=m.hourly.time,ix=T.findIndex(t=>String(t).slice(0,13)>=nowKey),g=(k,i)=>{const a=m.hourly[k];return Array.isArray(a)?a[i]:null};
     h+=ix<0?'<p class="note">No current or future hourly samples in the model response.</p>':'<div style="overflow:auto;margin-top:10px"><table><tr><th>Next hours (local)</th>'+T.slice(ix,ix+12).map(t=>'<th>'+esc(lt(t))+'</th>').join('')+'</tr><tr><td>°C</td>'+T.slice(ix,ix+12).map((t,j)=>'<td>'+num(g('temperature_2m',ix+j))+'</td>').join('')+'</tr><tr><td>rain chance %, that hour</td>'+T.slice(ix,ix+12).map((t,j)=>'<td>'+num(g('precipitation_probability',ix+j+1))+'</td>').join('')+'</tr><tr><td>sky</td>'+T.slice(ix,ix+12).map((t,j)=>'<td>'+codeIcon(g('weather_code',ix+j))+'</td>').join('')+'</tr></table></div>'}
   if(m&&m.daily&&Array.isArray(m.daily.time)){const Dd=m.daily,g=(k,i)=>{const a=Dd[k];return Array.isArray(a)?a[i]:null};h+='<div class="days" style="margin-top:10px">'+Dd.time.map((d,i)=>`<div class="day"><b>${d===todayL?'Today':esc(ld(d))}</b><br><span class="ic">${codeIcon(g('weather_code',i))}</span><div style="font-weight:600">${num(g('temperature_2m_max',i))}° / ${num(g('temperature_2m_min',i))}°</div><div>${num(g('precipitation_probability_max',i))}% · ${num(g('precipitation_sum',i),1)} mm</div></div>`).join('')+'</div>'}
-  h+='<div class="note">Model forecast for your point (Open-Meteo blend); hourly times and dates are local to the point ('+esc(tzn)+'); rain chance is for the hour starting at that time. Town and district wording is MetMalaysia\'s for the nearest forecast records (matched by name or distance, so approximate; the distances are shown). This card refreshes separately in each visible tab, every 10 minutes, or when you press Update. Your coordinates, accuracy, acquisition time and location method are saved in this browser until you press Forget. Coordinates rounded to four decimal places go to Open-Meteo and BigDataCloud. MetMalaysia receives forecast-location ids; the airport relay receives your position rounded to 0.1° (it uses only a 0.5° cell of it). NEA (Singapore) and JMA (Japan) receive no coordinates: the page downloads their forecasts and picks the nearest station or prefecture itself. Open-Meteo also receives them for the multi-model and ensemble requests, and the coordinates of the airport the page picked for the previous-day check. The page does not send your device position to GitHub. More than 15 km from Kota Kinabalu airport the whole page shows this location (a bar at the top switches back), with the ten sources picked for it.</div>';
+  h+='<div class="note">Model forecast for your point (Open-Meteo blend); hourly times and dates are local to the point ('+esc(tzn)+'); rain chance is for the hour starting at that time. Town and district wording is MetMalaysia\'s for the nearest forecast records (matched by name or distance, so approximate; the distances are shown). This card refreshes separately in each visible tab, every 10 minutes, or when you press Update. Your coordinates, accuracy, acquisition time and location method are saved in this browser until you press Forget. Coordinates rounded to four decimal places go to Open-Meteo and BigDataCloud. MetMalaysia receives forecast-location ids; the airport feeds (Iowa Environmental Mesonet and MET Norway) receive no coordinates, only your country or a station code. NEA (Singapore) and JMA (Japan) receive no coordinates: the page downloads their forecasts and picks the nearest station or prefecture itself. Open-Meteo also receives them for the multi-model and ensemble requests, and the coordinates of the airport the page picked for the previous-day check. The page does not send your device position to GitHub. More than 15 km from Kota Kinabalu airport the whole page shows this location (a bar at the top switches back), with the ten sources picked for it.</div>';
   $('#locout').innerHTML=h;renderLocWarn();$('#locasof').textContent='checked '+hhmm(new Date(R.at))+' MYT'}
 function renderLocWarn(){const el=$('#locwarn'),R=LOCRES;if(!el||!R)return;   // its own error boundary: a bad bulletin can only blank this box
   try{const {area,cov}=R,prov=D&&D.status?label('warn'):'warning feed not loaded';
@@ -855,7 +915,7 @@ function renderLocKey(){section('#keycard',['#key'],()=>{if(!LOC)return;const ti
   const airTile=()=>{const o=res.metar&&res.metar.v?res.metar.v.filter(x=>fin(x.temp)).slice(-1)[0]:null;
     if(R.ap&&o)return[R.ap.a[1]+' airport: '+num(o.temp)+'°C'+(o.wx?', '+o.wx:''),'report '+lc(o.t)+' local · '+R.ap.d.toFixed(0)+' km from you · '+rdLoc(R,'metar'),String(o.wx||'').includes('TS')?'color:var(--warn)':''];
     if(R.ap)return[R.ap.a[1]+' airport report unavailable',(res.metar&&res.metar.err?'the read failed ('+res.metar.err+')':'no recent report')+' · '+R.ap.d.toFixed(0)+' km from you · '+rdLoc(R,'metar'),''];
-    return res.near&&res.near.err?['Airport reports unavailable','the relay did not answer ('+res.near.err+') · '+rdLoc(R,'near'),'']:['No airport report nearby','no reporting airport with a fresh report within 150 km of you','']};
+    return res.near&&res.near.err?['Airport reports unavailable','the airport feed did not answer ('+res.near.err+') · '+rdLoc(R,'near'),'']:['No airport report nearby','no airport with a fresh report within 150 km in this country’s list','']};
   // 1 and 2: the official reading for the place
   if(inMY){tiles.push(haveArea?warnTile(area,area.district||area.division,' (see met.gov.my)'):['Warnings: your district was not identified','the area lookup gave '+(area.state||'Malaysia')+' without a district, so land warnings cannot be judged for this point; see met.gov.my','']);
     const rows=(k)=>res[k]&&res[k].v?res[k].v:null,today=dayStr(Lh),pdate=hodL<6?dayStr(new Date(Lh.getTime()-864e5)):today,field=hodL<6||hodL>=18?'night_forecast':hodL<12?'morning_forecast':'afternoon_forecast',pname=hodL<6?"night (from yesterday's forecast)":hodL<12?'morning':hodL<18?'afternoon':'night';
@@ -947,7 +1007,7 @@ const mmUrl=(la,lo,ids)=>`https://api.open-meteo.com/v1/forecast?latitude=${la}&
 const prevUrl=(la,lo,ids)=>`https://previous-runs-api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&hourly=temperature_2m_previous_day1&models=${ids.join(',')}&past_days=2&forecast_days=1&timezone=GMT`;
 const ensUrl=(la,lo)=>`https://ensemble-api.open-meteo.com/v1/ensemble?latitude=${la}&longitude=${lo}&daily=precipitation_sum,temperature_2m_max&models=ecmwf_ifs025&forecast_days=7&timezone=auto`;
 // a station with only a few reports in 36 h (a heliport, a night-closed airfield) is skipped
-function pickStation(list,tafList,lat,lon,maxKm){if(!Array.isArray(list))throw new Error('unexpected answer from the relay');   // list = the last 3 h of reports from every station near the visitor (the source caps a query at 400 reports, so the search window is short)
+function pickStation(list,tafList,lat,lon,maxKm){if(!Array.isArray(list))throw new Error('unexpected answer from the airport feed');   // list = the last 3 h of reports from every station near the visitor (the source caps a query at 400 reports, so the search window is short)
   const by=new Map();list.forEach(m=>{if(!m||typeof m.icaoId!=='string'||!fin(m.lat)||!fin(m.lon)||!fin(m.obsTime))return;if(!by.has(m.icaoId))by.set(m.icaoId,new Map());by.get(m.icaoId).set(m.obsTime,m)});
   const now=Date.now(),cands=[];
   by.forEach((obs,id)=>{const arr=[...obs.values()],rows=parseMetar(arr),last=rows.filter(o=>fin(o.temp)).slice(-1)[0];if(!last||now-P(last.t).getTime()>2.5*3600e3)return;const d=km(lat,lon,arr[0].lat,arr[0].lon);if(d<=maxKm)cands.push({a:[id,String(arr[0].name||id).split(',')[0].trim().replace(/\s+(Arpt|Airport|Intl|International)$/i,''),arr[0].lat,arr[0].lon],d,rows})});
@@ -1040,7 +1100,7 @@ function renderLocSources(){section('#locsrc',['#locsrcout'],()=>{const el=$('#l
   if(an&&an.none.length)more.push('<b>No data for this place:</b> '+an.none.map(id=>esc((MODEL_INFO[id]||[id])[0])).join(', ')+' (outside the model\'s area or not provided).');
   if(R.res.mm&&R.res.mm.err)more.push('<b>Model request failed:</b> '+esc(R.res.mm.err)+'.');
   if(R.res.ens&&R.res.ens.err)more.push('<b>Ensemble failed:</b> '+esc(R.res.ens.err)+'.');
-  if(!R.ap)more.push('<b>No airport observation:</b> '+(R.res.near&&R.res.near.err?'the relay did not answer ('+esc(R.res.near.err)+')':'no reporting airport with a fresh report within 150 km')+'.');
+  if(!R.ap)more.push('<b>No airport observation:</b> '+(R.res.near&&R.res.near.err?'the airport feed did not answer ('+esc(R.res.near.err)+')':'no airport with a fresh report within 150 km in this country’s list')+'.');
   if(!off.ok)more.push('<b>Official forecast not read:</b> '+(off.name?esc(off.name)+(off.feed?' ('+esc(off.err||'no data')+')':' has no open feed this page can read')+' · <a href="'+esc(off.url)+'" target="_blank" rel="noopener">its site</a>':'no national service is listed for this country')+'.');
   if(R.ap&&R.ap.taf)more.push('<b>Airport forecast (TAF) for '+esc(R.ap.taf.icao)+(R.ap.taf.icao!==R.ap.a[0]?' ('+R.ap.taf.d.toFixed(0)+' km from you; it is not the airport above)':'')+', for reference, not part of the analysis:</b> <span style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px">'+esc(R.ap.taf.v.raw||'')+'</span>');
   const rad=RADAR_LINKS[R.area.country];more.push('<b>Radar and satellite (for you to look at, not analysed):</b> '+(rad?'<a href="'+esc(rad[1])+'" target="_blank" rel="noopener">'+esc(rad[0])+'</a> · ':'')+'<a href="https://www.rainviewer.com/map.html?loc='+R.pos.lat.toFixed(1)+','+R.pos.lon.toFixed(1)+',7" target="_blank" rel="noopener">RainViewer radar map</a>.');
